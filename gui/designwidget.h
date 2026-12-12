@@ -79,6 +79,10 @@ class DesignWidget : public QWidget
     void highlight(std::vector<DecalXY> decal, int group);
     void hover(DecalXY decal);
     void zoomSelected();
+    void netSelected(IdString net);
+    void zoomToBel(BelId bel);
+    void zoomToCell(IdString cell);
+    void zoomToNet(IdString net);
 
   private Q_SLOTS:
     void prepareMenuProperty(const QPoint &pos);
@@ -95,6 +99,7 @@ class DesignWidget : public QWidget
     void onClickedBel(BelId bel, bool keep);
     void onClickedWire(WireId wire, bool keep);
     void onClickedPip(PipId pip, bool keep);
+    void onClickedNet(IdString net, bool keep);
 
   private:
     Context *ctx;

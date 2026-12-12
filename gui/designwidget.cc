@@ -575,8 +575,43 @@ void DesignWidget::onClickedPip(PipId pip, bool keep)
                                            keep ? QItemSelectionModel::Select : QItemSelectionModel::ClearAndSelect);
 }
 
+void DesignWidget::onClickedNet(IdString net, bool keep)
+{
+    boost::optional<TreeModel::Item *> item;
+    IdStringList net_id(net);
+    {
+        std::lock_guard<std::mutex> lock_ui(ctx->ui_mutex);
+        std::lock_guard<std::mutex> lock(ctx->mutex);
+
+        item = getTreeByElementType(ElementType::NET)->nodeForId(net_id);
+        if (!item)
+            return;
+
+        Q_EMIT selected(getDecals(ElementType::NET, net_id), keep);
+    }
+
+    int index = getIndexByElementType(ElementType::NET);
+    if (!keep)
+        clearAllSelectionModels();
+    if (tabWidget->currentIndex() != index)
+        tabWidget->setCurrentIndex(index);
+    selectionModel[index]->setCurrentIndex(getTreeByElementType(ElementType::NET)->indexFromNode(*item),
+                                           keep ? QItemSelectionModel::Select : QItemSelectionModel::ClearAndSelect);
+}
+
 void DesignWidget::onSelectionChanged(int num, const QItemSelection &, const QItemSelection &)
 {
+    IdString selected_net;
+    for (int i = 0; i <= getIndexByElementType(ElementType::GROUP); i++) {
+        const auto selected = selectionModel[i]->selectedIndexes();
+        if (selected.size() == 1) {
+            TreeModel::Item *item = treeModel[i]->nodeFromIndex(selected.at(0));
+            if (item != nullptr && item->type() == ElementType::NET)
+                selected_net = item->id()[0];
+        }
+    }
+    Q_EMIT netSelected(selected_net);
+
     int num_selected = 0;
     std::vector<DecalXY> decals;
     for (int i = 0; i <= getIndexByElementType(ElementType::GROUP); i++) {
@@ -1015,7 +1050,38 @@ void DesignWidget::onItemDoubleClicked(QTreeWidgetItem *item, int column)
     }
 }
 
-void DesignWidget::onDoubleClicked(const QModelIndex &index) { Q_EMIT zoomSelected(); }
+void DesignWidget::onDoubleClicked(const QModelIndex &index)
+{
+    if (!index.isValid())
+        return;
+
+    TreeModel::Item *item = nullptr;
+    for (int i = 0; i <= getIndexByElementType(ElementType::GROUP); i++) {
+        if (index.model() == treeModel[i]) {
+            item = treeModel[i]->nodeFromIndex(index);
+            break;
+        }
+    }
+    if (item == nullptr) {
+        Q_EMIT zoomSelected();
+        return;
+    }
+
+    switch (item->type()) {
+    case ElementType::BEL:
+        Q_EMIT zoomToBel(ctx->getBelByName(item->id()));
+        break;
+    case ElementType::CELL:
+        Q_EMIT zoomToCell(item->id()[0]);
+        break;
+    case ElementType::NET:
+        Q_EMIT zoomToNet(item->id()[0]);
+        break;
+    default:
+        Q_EMIT zoomSelected();
+        break;
+    }
+}
 
 void DesignWidget::onSearchInserted()
 {

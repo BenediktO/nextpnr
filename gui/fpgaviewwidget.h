@@ -31,6 +31,7 @@
 #include <QThread>
 #include <QTimer>
 #include <QWaitCondition>
+#include <atomic>
 #include <boost/optional.hpp>
 
 #include "designwidget.h"
@@ -114,6 +115,10 @@ class FPGAViewWidget : public QOpenGLWidget, protected QOpenGLFunctions
     void onSelectedArchItem(std::vector<DecalXY> decals, bool keep);
     void onHighlightGroupChanged(std::vector<DecalXY> decals, int group);
     void onHoverItemChanged(DecalXY decal);
+    void onSelectedNet(IdString net);
+    void zoomToBel(BelId bel);
+    void zoomToCell(IdString cell);
+    void zoomToNet(IdString net);
     void pokeRenderer(void);
     void zoomIn();
     void zoomOut();
@@ -128,6 +133,7 @@ class FPGAViewWidget : public QOpenGLWidget, protected QOpenGLFunctions
     void clickedBel(BelId bel, bool add);
     void clickedWire(WireId wire, bool add);
     void clickedPip(PipId pip, bool add);
+    void clickedNet(IdString net, bool add);
 
   private:
     QString movieDir;
@@ -231,6 +237,13 @@ class FPGAViewWidget : public QOpenGLWidget, protected QOpenGLFunctions
     };
     using PickQuadTree = QuadTree<float, PickedElement>;
 
+    struct OverlayPick
+    {
+        ElementType type = ElementType::NONE;
+        IdString net;
+        float distance2 = 0;
+    };
+
     Context *ctx_;
     QTimer movieTimer_;
     std::unique_ptr<PeriodicRunner> renderRunner_;
@@ -244,6 +257,10 @@ class FPGAViewWidget : public QOpenGLWidget, protected QOpenGLFunctions
     bool displayWire_;
     bool displayPip_;
     bool displayGroup_;
+    std::atomic<bool> nativeRoutes_;
+    std::atomic<bool> overlaysDirty_;
+    std::atomic<bool> overviewMode_;
+    float overviewZoom_ = 0;
 
     struct
     {
@@ -266,6 +283,9 @@ class FPGAViewWidget : public QOpenGLWidget, protected QOpenGLFunctions
         std::vector<DecalXY> highlightedDecals[8];
         // Decals that the user's mouse is hovering in.
         DecalXY hoveredDecal;
+        // Net under the mouse cursor / currently selected net.
+        IdString hoveredNet;
+        IdString selectedNet;
         // Whether to render the above three or skip it.
         bool changed;
         // Whether to render grid or skip it.
@@ -281,6 +301,47 @@ class FPGAViewWidget : public QOpenGLWidget, protected QOpenGLFunctions
     std::unique_ptr<RendererArgs> rendererArgs_;
     QMutex rendererArgsLock_;
 
+    struct CellPinOverlay
+    {
+        IdString id;
+        std::string name;
+        PortType type = PORT_IN;
+        float x = 0;
+        float y = 0;
+    };
+
+    struct CellOverlay
+    {
+        IdString id;
+        std::string name;
+        std::string type;
+        std::vector<CellPinOverlay> pins;
+        float x = 0;
+        float y = 0;
+        float w = 0;
+        float h = 0;
+        bool placed = false;
+    };
+
+    struct RatsnestEnd
+    {
+        float x = 0;
+        float y = 0;
+        float cx = 0;
+        float cy = 0;
+        float w = 0;
+        float h = 0;
+        bool have_pin = false;
+    };
+
+    struct RatsnestLine
+    {
+        IdString net;
+        RatsnestEnd a;
+        RatsnestEnd b;
+        bool routed = false;
+    };
+
     struct RendererData
     {
         LineShaderData gfxGrid;
@@ -288,6 +349,12 @@ class FPGAViewWidget : public QOpenGLWidget, protected QOpenGLFunctions
         LineShaderData gfxSelected;
         LineShaderData gfxHovered;
         LineShaderData gfxHighlighted[8];
+        // Cell and connectivity overlays. These are copied from the design
+        // while holding the context lock and rendered on top of the device.
+        std::vector<CellOverlay> cells;
+        std::vector<RatsnestLine> ratsnest;
+        size_t unplacedCells = 0;
+        bool showCells = false;
         // Global bounding box of data from Arch.
         PickQuadTree::BoundingBox bbGlobal;
         // Bounding box of selected items.
@@ -300,8 +367,14 @@ class FPGAViewWidget : public QOpenGLWidget, protected QOpenGLFunctions
 
     void clampZoom();
     void zoomToBB(const PickQuadTree::BoundingBox &bb, float margin, bool clamp);
+    void updateOverviewMode();
     void zoom(int level);
     void renderLines(void);
+    void drawCellOverlay(const QMatrix4x4 &matrix, IdString hoveredNet, IdString selectedNet);
+    void getBelAnchor(BelId bel, float &x, float &y, float &w, float &h);
+    void layoutCellPins(CellOverlay &cell);
+    bool resolveRatsnestEnd(const RatsnestEnd &end, const QMatrix4x4 &matrix, float &x, float &y);
+    OverlayPick pickOverlay(int x, int y);
     void renderGraphicElement(LineShaderData &out, PickQuadTree::BoundingBox &bb, const GraphicElement &el, float x,
                               float y);
     void renderDecal(LineShaderData &out, PickQuadTree::BoundingBox &bb, const DecalXY &decal);

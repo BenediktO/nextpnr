@@ -111,11 +111,16 @@ BaseMainWindow::BaseMainWindow(std::unique_ptr<Context> context, CommandHandler 
     connect(designview, &DesignWidget::zoomSelected, fpgaView, &FPGAViewWidget::zoomSelected);
     connect(designview, &DesignWidget::highlight, fpgaView, &FPGAViewWidget::onHighlightGroupChanged);
     connect(designview, &DesignWidget::hover, fpgaView, &FPGAViewWidget::onHoverItemChanged);
+    connect(designview, &DesignWidget::netSelected, fpgaView, &FPGAViewWidget::onSelectedNet);
+    connect(designview, &DesignWidget::zoomToBel, fpgaView, &FPGAViewWidget::zoomToBel);
+    connect(designview, &DesignWidget::zoomToCell, fpgaView, &FPGAViewWidget::zoomToCell);
+    connect(designview, &DesignWidget::zoomToNet, fpgaView, &FPGAViewWidget::zoomToNet);
 
     // Click event on device view
     connect(fpgaView, &FPGAViewWidget::clickedBel, designview, &DesignWidget::onClickedBel);
     connect(fpgaView, &FPGAViewWidget::clickedWire, designview, &DesignWidget::onClickedWire);
     connect(fpgaView, &FPGAViewWidget::clickedPip, designview, &DesignWidget::onClickedPip);
+    connect(fpgaView, &FPGAViewWidget::clickedNet, designview, &DesignWidget::onClickedNet);
 
     // Update tree event
     connect(this, &BaseMainWindow::updateTreeView, designview, &DesignWidget::updateTree);
