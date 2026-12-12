@@ -1435,6 +1435,20 @@ void FPGAViewWidget::mouseMoveEvent(QMouseEvent *event)
                 rendererArgs_->hintText += std::string("\nSTATUS\nplaced");
                 rendererArgs_->hintText += std::string("\nPORTS\n") + std::to_string(cell->ports.size());
             }
+            auto pins = ctx_->getBelPins(closest.bel);
+            if (!pins.empty()) {
+                rendererArgs_->hintText += "\nPINS\n";
+                int count = 0;
+                for (auto pin : pins) {
+                    if (count++ != 0)
+                        rendererArgs_->hintText += " ";
+                    rendererArgs_->hintText += pin.c_str(ctx_);
+                    if (count >= 16) {
+                        rendererArgs_->hintText += " ...";
+                        break;
+                    }
+                }
+            }
         } else if (closest.type == ElementType::WIRE) {
             rendererArgs_->hintText = std::string("WIRE\n") + ctx_->getWireName(closest.wire).str(ctx_);
             NetInfo *net = ctx_->getBoundWireNet(closest.wire);
