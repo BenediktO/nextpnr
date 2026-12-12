@@ -598,6 +598,20 @@ void FPGAViewWidget::drawCellOverlay(const QMatrix4x4 &matrix, IdString hoveredN
         draw_list->AddLine(a, b, colour, thickness);
     }
 
+    // Mark the driver and sinks of the selected net.
+    if (!selectedNet.empty()) {
+        for (const auto &line : rendererData_->ratsnest) {
+            if (line.net != selectedNet)
+                continue;
+            float ax, ay, bx, by;
+            if (!resolveRatsnestEnd(line.a, matrix, ax, ay) || !resolveRatsnestEnd(line.b, matrix, bx, by))
+                continue;
+            draw_list->AddRectFilled(ImVec2(ax - 3.0f, ay - 3.0f), ImVec2(ax + 3.0f, ay + 3.0f),
+                                     IM_COL32(255, 220, 0, 240));
+            draw_list->AddCircleFilled(ImVec2(bx, by), 3.5f, IM_COL32(0, 220, 255, 240));
+        }
+    }
+
     // Mark every placed primitive. The bel outline and hover/click handling
     // carry the details; avoid drawing long per-cell text labels.
     const bool draw_pin_names = zoom_ < 2.0f;
