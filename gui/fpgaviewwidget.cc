@@ -552,9 +552,10 @@ void FPGAViewWidget::enableDisableDecals(bool bels, bool wires, bool pips, bool 
 
 void FPGAViewWidget::drawCellOverlay(const QMatrix4x4 &matrix, IdString hoveredNet, IdString selectedNet)
 {
-    if (nativeRoutes_.load() || (rendererData_->cells.empty() && rendererData_->ratsnest.empty()))
+    if (rendererData_->cells.empty() && rendererData_->ratsnest.empty())
         return;
 
+    bool native = nativeRoutes_.load();
     ImDrawList *draw_list = ImGui::GetOverlayDrawList();
     const float w = width();
     const float h = height();
@@ -570,14 +571,15 @@ void FPGAViewWidget::drawCellOverlay(const QMatrix4x4 &matrix, IdString hoveredN
         out.y = (1.0f - (ndc_y * 0.5f + 0.5f)) * h;
         return true;
     };
+    auto qcol = [](const QColor &c, int alpha) { return IM_COL32(c.red(), c.green(), c.blue(), alpha); };
 
     // Draw the ratsnest below the cell markers and labels. Routed nets are
     // dimmed so that the unrouted connections stand out between place and
     // route.
-    const ImU32 routed_colour = IM_COL32(0, 170, 255, 28);
-    const ImU32 unrouted_colour = IM_COL32(255, 150, 0, 80);
-    const ImU32 hovered_colour = IM_COL32(255, 255, 255, 230);
-    const ImU32 selected_colour = IM_COL32(255, 255, 0, 230);
+    const ImU32 routed_colour = qcol(colors_.inactive, 220);
+    const ImU32 unrouted_colour = qcol(colors_.frame, 160);
+    const ImU32 hovered_colour = qcol(colors_.hovered, 230);
+    const ImU32 selected_colour = qcol(colors_.selected, 230);
     for (const auto &line : rendererData_->ratsnest) {
         float ax, ay, bx, by;
         if (!resolveRatsnestEnd(line.a, matrix, ax, ay) || !resolveRatsnestEnd(line.b, matrix, bx, by))
@@ -599,97 +601,80 @@ void FPGAViewWidget::drawCellOverlay(const QMatrix4x4 &matrix, IdString hoveredN
     }
 
     // Mark the driver and sinks of the selected net.
-    if (!selectedNet.empty()) {
+    if (!native && !selectedNet.empty()) {
         for (const auto &line : rendererData_->ratsnest) {
             if (line.net != selectedNet)
                 continue;
             float ax, ay, bx, by;
             if (!resolveRatsnestEnd(line.a, matrix, ax, ay) || !resolveRatsnestEnd(line.b, matrix, bx, by))
                 continue;
-            draw_list->AddRectFilled(ImVec2(ax - 3.0f, ay - 3.0f), ImVec2(ax + 3.0f, ay + 3.0f),
-                                     IM_COL32(255, 220, 0, 240));
-            draw_list->AddCircleFilled(ImVec2(bx, by), 3.5f, IM_COL32(0, 220, 255, 240));
+            ImU32 marker_colour = qcol(colors_.selected, 240);
+            draw_list->AddRectFilled(ImVec2(ax - 3.0f, ay - 3.0f), ImVec2(ax + 3.0f, ay + 3.0f), marker_colour);
+            draw_list->AddCircleFilled(ImVec2(bx, by), 3.5f, marker_colour);
         }
     }
 
-    // Mark every placed primitive. The bel outline and hover/click handling
-    // carry the details; avoid drawing long per-cell text labels.
+    // Draw pin stubs in fallback mode and pin names when zoomed in.
     const bool draw_pin_names = zoom_ < 2.0f;
-    const ImU32 cell_colour = IM_COL32(255, 220, 0, 220);
     if (rendererData_->showCells) {
         for (const auto &cell : rendererData_->cells) {
-            if (!cell.placed)
+            if (!cell.placed || cell.w <= 0 || cell.h <= 0)
                 continue;
-            ImVec2 p;
-            if (!project(cell.x, cell.y, p))
+            ImVec2 box_a, box_b;
+            if (!project(cell.x - cell.w * 0.5f, cell.y - cell.h * 0.5f, box_a) ||
+                !project(cell.x + cell.w * 0.5f, cell.y + cell.h * 0.5f, box_b))
+                continue;
+            bool box_visible = !((std::max(box_a.x, box_b.x) < -margin) ||
+                                 (std::min(box_a.x, box_b.x) > w + margin) ||
+                                 (std::max(box_a.y, box_b.y) < -margin) ||
+                                 (std::min(box_a.y, box_b.y) > h + margin));
+            float box_w = std::max(box_a.x, box_b.x) - std::min(box_a.x, box_b.x);
+            float box_h = std::max(box_a.y, box_b.y) - std::min(box_a.y, box_b.y);
+            if (!box_visible || box_w < 5.0f || box_h < 5.0f || cell.pins.empty())
                 continue;
 
-            // Do not cull the whole cell based on its center: when zoomed in, the
-            // center may be off-screen while the bel edges and pins are visible.
-            // The marker, outline and individual pins are culled separately.
-            if (cell.w > 0 && cell.h > 0) {
-                ImVec2 box_a, box_b;
-                if (project(cell.x - cell.w * 0.5f, cell.y - cell.h * 0.5f, box_a) &&
-                    project(cell.x + cell.w * 0.5f, cell.y + cell.h * 0.5f, box_b)) {
-                    bool box_visible = !((std::max(box_a.x, box_b.x) < -margin) ||
-                                         (std::min(box_a.x, box_b.x) > w + margin) ||
-                                         (std::max(box_a.y, box_b.y) < -margin) ||
-                                         (std::min(box_a.y, box_b.y) > h + margin));
-                    if (box_visible)
-                        draw_list->AddRect(box_a, box_b, IM_COL32(255, 220, 0, 110), 0.0f, 0, 1.0f);
-
-                    float box_w = std::max(box_a.x, box_b.x) - std::min(box_a.x, box_b.x);
-                    float box_h = std::max(box_a.y, box_b.y) - std::min(box_a.y, box_b.y);
-
-                    // Only draw pins once the bel is large enough to resolve
-                    // individual stubs.
-                    if (box_visible && box_w >= 5.0f && box_h >= 5.0f && !cell.pins.empty()) {
-                        auto pin_colour = [](PortType type) {
-                            if (type == PORT_IN)
-                                return IM_COL32(0, 200, 255, 230);
-                            if (type == PORT_OUT)
-                                return IM_COL32(255, 170, 0, 230);
-                            return IM_COL32(255, 80, 255, 230);
-                        };
-                        auto draw_pin = [&](float x, float y, float dx, float dy, PortType type, const std::string &name) {
-                            ImU32 colour = pin_colour(type);
-                            draw_list->AddLine(ImVec2(x, y), ImVec2(x + dx, y + dy), colour, 1.0f);
-                            draw_list->AddCircleFilled(ImVec2(x + dx, y + dy), 1.5f, colour);
-                            if (draw_pin_names) {
-                                ImVec2 text_size = ImGui::CalcTextSize(name.c_str());
-                                float tx = x + dx + (dx < 0 ? -text_size.x - 2.0f : 2.0f);
-                                float ty = y + dy - text_size.y * 0.5f;
-                                if (dx == 0)
-                                    tx = x + dx - text_size.x * 0.5f;
-                                draw_list->AddText(ImVec2(tx, ty), IM_COL32(220, 220, 220, 220), name.c_str());
-                            }
-                        };
-
-                        for (const auto &pin : cell.pins) {
-                            ImVec2 pp;
-                            if (!project(pin.x, pin.y, pp))
-                                continue;
-                            if (pp.x < -margin || pp.x > w + margin || pp.y < -margin || pp.y > h + margin)
-                                continue;
-                            float dx = 0, dy = 0;
-                            if (pin.type == PORT_IN)
-                                dx = -4.0f;
-                            else if (pin.type == PORT_OUT)
-                                dx = 4.0f;
-                            else
-                                dy = -4.0f;
-                            draw_pin(pp.x, pp.y, dx, dy, pin.type, pin.name);
-                        }
-                    }
+            auto draw_name = [&](float x, float y, PortType type, const std::string &name) {
+                ImVec2 text_size = ImGui::CalcTextSize(name.c_str());
+                float tx, ty;
+                if (type == PORT_IN) {
+                    tx = x - text_size.x - 2.0f;
+                    ty = y - text_size.y * 0.5f;
+                } else if (type == PORT_OUT) {
+                    tx = x + 2.0f;
+                    ty = y - text_size.y * 0.5f;
+                } else {
+                    tx = x - text_size.x * 0.5f;
+                    ty = y - text_size.y - 2.0f;
                 }
-            }
+                draw_list->AddText(ImVec2(tx, ty), qcol(colors_.active, 220), name.c_str());
+            };
 
-            if (p.x >= -margin && p.x <= w + margin && p.y >= -margin && p.y <= h + margin)
-                draw_list->AddCircleFilled(p, 2.0f, cell_colour);
+            for (const auto &pin : cell.pins) {
+                ImVec2 pp;
+                if (!project(pin.x, pin.y, pp))
+                    continue;
+                if (pp.x < -margin || pp.x > w + margin || pp.y < -margin || pp.y > h + margin)
+                    continue;
+                float dx = 0, dy = 0;
+                if (pin.type == PORT_IN)
+                    dx = -4.0f;
+                else if (pin.type == PORT_OUT)
+                    dx = 4.0f;
+                else
+                    dy = -4.0f;
+
+                if (!native) {
+                    ImU32 colour = qcol(colors_.active, 200);
+                    draw_list->AddLine(ImVec2(pp.x, pp.y), ImVec2(pp.x + dx, pp.y + dy), colour, 1.0f);
+                    draw_list->AddCircleFilled(ImVec2(pp.x + dx, pp.y + dy), 1.5f, colour);
+                }
+                if (draw_pin_names)
+                    draw_name(pp.x + dx, pp.y + dy, pin.type, pin.name);
+            }
         }
     }
 
-    if (rendererData_->showCells && !rendererData_->cells.empty()) {
+    if (!native && rendererData_->showCells && !rendererData_->cells.empty()) {
         size_t placed_cells = rendererData_->cells.size() - rendererData_->unplacedCells;
         char status[160];
         std::snprintf(status, sizeof(status), "Primitives: %zu total, %zu placed, %zu unplaced",
@@ -794,7 +779,7 @@ void FPGAViewWidget::renderLines(void)
                     groupDecals.push_back({ctx_->getGroupDecal(group), group});
                 }
             }
-            if (!native && (displayBel_ || displayWire_)) {
+            if (displayBel_ || (!native && displayWire_)) {
                 for (auto &pair : ctx_->cells) {
                     if (QThread::currentThread()->isInterruptionRequested())
                         return;
@@ -970,7 +955,7 @@ void FPGAViewWidget::renderLines(void)
         data->cells = std::move(cellOverlays);
         data->ratsnest = std::move(ratsnestLines);
         data->unplacedCells = unplacedCells;
-        data->showCells = displayBel_ && !native;
+        data->showCells = displayBel_;
 
         // Bounding box should be calculated by now.
         NPNR_ASSERT(data->bbGlobal.w() != 0);
