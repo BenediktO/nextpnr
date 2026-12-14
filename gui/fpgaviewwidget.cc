@@ -88,7 +88,7 @@ FPGAViewWidget::FPGAViewWidget(QWidget *parent)
     displayGroup_ = false;
     nativeRoutes_ = false;
     overlaysDirty_ = true;
-    overviewMode_ = false;
+    overviewMode_ = true;
     overviewZoom_ = 0;
 }
 
@@ -106,6 +106,8 @@ void FPGAViewWidget::newContext(Context *ctx)
     ctx_ = ctx;
     renderRunner_->start();
     nativeRoutes_ = false;
+    overviewMode_ = true;
+    overviewZoom_ = 0;
     {
         std::lock_guard<std::mutex> lock_ui(ctx_->ui_mutex);
         std::lock_guard<std::mutex> lock(ctx_->mutex);
@@ -1521,7 +1523,7 @@ void FPGAViewWidget::wheelEvent(QWheelEvent *event)
 
 void FPGAViewWidget::updateOverviewMode()
 {
-    bool overview = overviewZoom_ > 0 && zoom_ > overviewZoom_ * 0.75f;
+    bool overview = overviewZoom_ > 0 && zoom_ > overviewZoom_ - 1.0f;
     if (overview != overviewMode_) {
         overviewMode_ = overview;
         overlaysDirty_ = true;
