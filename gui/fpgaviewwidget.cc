@@ -386,16 +386,7 @@ bool FPGAViewWidget::resolveRatsnestEnd(const RatsnestEnd &end, const QMatrix4x4
     if (!rendererData_->showCells || !end.have_pin || end.w <= 0 || end.h <= 0)
         return project(end.cx, end.cy, x, y);
 
-    float ax, ay, bx, by;
-    if (!project(end.cx - end.w * 0.5f, end.cy - end.h * 0.5f, ax, ay) ||
-        !project(end.cx + end.w * 0.5f, end.cy + end.h * 0.5f, bx, by))
-        return project(end.cx, end.cy, x, y);
-
-    float box_w = std::abs(bx - ax);
-    float box_h = std::abs(by - ay);
-    if (box_w >= 5.0f && box_h >= 5.0f)
-        return project(end.x, end.y, x, y);
-    return project(end.cx, end.cy, x, y);
+    return project(end.x, end.y, x, y);
 }
 
 void FPGAViewWidget::populateQuadTree(RendererData *data, const DecalXY &decal, const PickedElement &element)
@@ -576,11 +567,13 @@ void FPGAViewWidget::drawCellOverlay(const QMatrix4x4 &matrix, IdString hoveredN
     // Draw the ratsnest below the cell markers and labels. Routed nets are
     // dimmed so that the unrouted connections stand out between place and
     // route.
-    const ImU32 routed_colour = qcol(colors_.inactive, 220);
-    const ImU32 unrouted_colour = qcol(colors_.frame, 160);
     const ImU32 hovered_colour = qcol(colors_.hovered, 230);
     const ImU32 selected_colour = qcol(colors_.selected, 230);
     for (const auto &line : rendererData_->ratsnest) {
+        bool is_selected = !selectedNet.empty() && line.net == selectedNet;
+        bool is_hovered = !hoveredNet.empty() && line.net == hoveredNet;
+        if (!is_selected && !is_hovered)
+            continue;
         float ax, ay, bx, by;
         if (!resolveRatsnestEnd(line.a, matrix, ax, ay) || !resolveRatsnestEnd(line.b, matrix, bx, by))
             continue;
@@ -588,15 +581,8 @@ void FPGAViewWidget::drawCellOverlay(const QMatrix4x4 &matrix, IdString hoveredN
         if ((a.x < -margin && b.x < -margin) || (a.x > w + margin && b.x > w + margin) ||
             (a.y < -margin && b.y < -margin) || (a.y > h + margin && b.y > h + margin))
             continue;
-        ImU32 colour = line.routed ? routed_colour : unrouted_colour;
-        float thickness = 1.0f;
-        if (!selectedNet.empty() && line.net == selectedNet) {
-            colour = selected_colour;
-            thickness = 2.5f;
-        } else if (!hoveredNet.empty() && line.net == hoveredNet) {
-            colour = hovered_colour;
-            thickness = 2.0f;
-        }
+        ImU32 colour = is_selected ? selected_colour : hovered_colour;
+        float thickness = is_selected ? 2.5f : 2.0f;
         draw_list->AddLine(a, b, colour, thickness);
     }
 
@@ -956,6 +942,19 @@ void FPGAViewWidget::renderLines(void)
         data->ratsnest = std::move(ratsnestLines);
         data->unplacedCells = unplacedCells;
         data->showCells = displayBel_;
+
+        // Draw unselected ratsnest lines in the OpenGL pass so bels are
+        // rendered on top of them. The selected/hovered net stays in the
+        // ImGui overlay for a clear highlight.
+        if (!native) {
+            for (const auto &line : data->ratsnest) {
+                float ax = data->showCells && line.a.have_pin ? line.a.x : line.a.cx;
+                float ay = data->showCells && line.a.have_pin ? line.a.y : line.a.cy;
+                float bx = data->showCells && line.b.have_pin ? line.b.x : line.b.cx;
+                float by = data->showCells && line.b.have_pin ? line.b.y : line.b.cy;
+                PolyLine(ax, ay, bx, by).build(data->gfxByStyle[GraphicElement::STYLE_HIDDEN]);
+            }
+        }
 
         // Bounding box should be calculated by now.
         NPNR_ASSERT(data->bbGlobal.w() != 0);
